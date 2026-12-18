@@ -2,7 +2,9 @@
 // תקשורת: כל הטלפונים מתחברים החוצה לשירותי הודעות ציבוריים (MQTT מעל WebSocket), ולכן זה עובד בכל רשת, גם סלולרית.
 // שולחים דרך כולם במקביל ומסננים כפילויות, כך שאם שירות אחד נופל המשחק ממשיך. ההודעות אינן פרטיות: שמות ותשובות בלבד.
 const LOCAL=/^(localhost|127\.0\.0\.1)$/.test(location.hostname)&&new URLSearchParams(location.search).has("dev");
-const BROKERS=LOCAL?["ws://127.0.0.1:9101","ws://127.0.0.1:9102"]:["wss://broker.hivemq.com:8884/mqtt","wss://broker.emqx.io:8084/mqtt"];
+const BROKERS=LOCAL?["ws://127.0.0.1:9101","ws://127.0.0.1:9102"]:["wss://broker.hivemq.com:8884/mqtt","wss://broker.emqx.io:8084/mqtt","wss://public.cloud.shiftr.io/mqtt"];
+// shiftr עובד בפורט 443, ולכן עובר גם ברשתות שחוסמות פורטים אחרים. public/public הוא החשבון הציבורי שהם מפרסמים לניסיונות.
+const LOGIN={"wss://public.cloud.shiftr.io/mqtt":["public","public"]};
 const enc=new TextEncoder,dec=new TextDecoder;
 const mstr=s=>{const b=enc.encode(s);return[b.length>>8,b.length&255,...b]};
 function packet(type,body){const h=[type];let n=body.length;do{let b=n%128;n=n>>7;if(n)b|=128;h.push(b)}while(n);const p=new Uint8Array(h.length+body.length);p.set(h);p.set(body,h.length);return p}
@@ -23,7 +25,8 @@ class Bus{
     let ws;try{ws=new WebSocket(l.url,"mqtt")}catch{l.timer=setTimeout(()=>this.open(l),5000);return}
     ws.binaryType="arraybuffer";l.ws=ws;l.at=Date.now();l.buf=new Uint8Array;
     l.timer=setTimeout(()=>{if(!l.up)this.retry(l,ws)},9000);
-    ws.onopen=()=>ws.send(packet(0x10,[...mstr("MQTT"),4,2,0,30,...mstr("ippon"+Math.random().toString(36).slice(2,14))]));
+    const login=LOGIN[l.url];
+    ws.onopen=()=>ws.send(packet(0x10,[...mstr("MQTT"),4,login?0xC2:2,0,30,...mstr("ippon"+Math.random().toString(36).slice(2,14)),...(login||[]).flatMap(mstr)]));
     ws.onmessage=e=>{if(ws===l.ws){l.at=Date.now();this.feed(l,new Uint8Array(e.data))}};
     ws.onclose=ws.onerror=()=>this.retry(l,ws);
   }

@@ -12,7 +12,7 @@ sound=load("sound")!==false;
 const VER=2,BASE=c=>`ippon-il/v${VER}/${c}/`;
 
 let V=null,until=0,room=null,code=null,host=false,myk=-1,err="";
-let bus=null,conns=new Map(),heard=0,tries=0,gone=false,order=0;
+let bus=null,conns=new Map(),heard=0,tries=0,gone=false,order=0,downAt=0;
 const say=t=>{net.hidden=!t;net.textContent=t||""};
 
 // ---------- מארח ----------
@@ -46,6 +46,7 @@ function push(){
 }
 setInterval(()=>{
   if(!room)return;room.tick();
+  if(bus?.up)downAt=0;else if(!downAt)downAt=Date.now();else if(Date.now()-downAt>6000)say("אין חיבור, אז חברים לא יכולים להצטרף. כדאי לעבור רשת או לכבות VPN.");
   for(const[id,at]of conns)if(Date.now()-at>9000){conns.delete(id);room.drop(id)}
 },100);
 
