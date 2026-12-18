@@ -9,111 +9,76 @@ const keep=(k,v)=>{try{v==null?localStorage.removeItem("ippon-"+k):localStorage.
 const rnd=()=>Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,6);
 const me=Object.assign({id:rnd(),n:"",gi:Math.floor(Math.random()*6)},load("me"));keep("me",me);
 sound=load("sound")!==false;
-const PRE="ippon-il-",VER=1;
-// בפיתוח מקומי יש שרת היכרות מקומי; אחרת השירות הציבורי החינמי של PeerJS
-const LOCAL=/^(localhost|127\.0\.0\.1)$/.test(location.hostname)&&new URLSearchParams(location.search).has("dev");
-const PEER=LOCAL?{host:"127.0.0.1",port:9000,path:"/",debug:0}:{debug:0};
+const VER=2,BASE=c=>`ippon-il/v${VER}/${c}/`;
 
 let V=null,until=0,room=null,code=null,host=false,myk=-1,err="";
-let peer=null,conn=null,conns=new Map(),heard=0,retry=0,gone=false;
+let bus=null,conns=new Map(),heard=0,tries=0,gone=false,order=0;
 const say=t=>{net.hidden=!t;net.textContent=t||""};
 
 // ---------- מארח ----------
 function openRoom(saved){
   host=true;gone=false;code=saved?.code||String(Math.floor(1e4+Math.random()*9e4));
-  room=new Room(push,saved?.room);room.join(me.id,me);listen(saved?0:3);
-}
-function listen(tries){
-  clearTimeout(retry);peer?.destroy();
-  const p=peer=new Peer(PRE+code,PEER);
+  room=new Room(push,saved?.room);
   if(!V)app.innerHTML=wait("פותחים חדר");
-  p.on("open",()=>{if(p===peer){say("");push()}});
-  p.on("connection",c=>{
-    let id=null;
-    c.on("data",m=>{
-      if(!m||typeof m!=="object"||!room)return;
-      if(m.t==="hi"){
-        if(m.ver!==VER)return c.send({t:"no",why:"יש גרסה חדשה של המשחק. צריך לרענן את הדף."});
-        id=str(m.id,20);if(!id||id===me.id)return;
-        const was=conns.get(id);if(was&&was.c!==c)was.c.close();
-        if(!room.who(id)&&room.players.length>=6)return c.send({t:"no",why:"החדר מלא, יש כבר שישה שחקנים."});
-        conns.set(id,{c,at:Date.now()});room.join(id,m);
-      }else if(id&&conns.get(id)?.c===c){
-        conns.get(id).at=Date.now();
-        if(m.t==="ping")c.send({t:"pong"});
-        else if(m.t==="bye"){conns.delete(id);room.leave(id)}
-        else room.msg(id,m,false);
-      }
-    });
-    const off=()=>{if(id&&conns.get(id)?.c===c){conns.delete(id);room?.drop(id)}};
-    c.on("close",off);c.on("error",off);
-  });
-  p.on("disconnected",()=>{if(p===peer&&!p.destroyed)retry=setTimeout(()=>{try{p.reconnect()}catch{}},1500)});
-  p.on("error",e=>{
-    if(p!==peer||!host)return;
-    if(e.type==="unavailable-id"){
-      if(tries>0){code=String(Math.floor(1e4+Math.random()*9e4));return listen(tries-1)}
-      say("מחזירים את החדר לאוויר…");retry=setTimeout(()=>listen(0),2500);
-    }else if(["network","server-error","socket-error","socket-closed"].includes(e.type)){
-      if(!conns.size)say("אין חיבור לאינטרנט. מנסים שוב…");retry=setTimeout(()=>p.destroyed||p.disconnected?listen(0):0,2500);
-    }else if(e.type==="browser-incompatible"){err="הדפדפן הזה לא תומך בחיבור בין טלפונים. כדאי לפתוח בספארי או בכרום.";reset()}
-  });
+  bus=new Bus(BASE(code),["h"],fromGuest,up=>{if(up){say("");push()}else say("אין חיבור לאינטרנט. מנסים שוב…")});
+  room.join(me.id,me);
+}
+const tell=(id,m)=>bus?.send("g/"+id,m);
+function fromGuest(m){
+  const id=str(m?.id,20);if(!room||!/^[a-z0-9]{6,20}$/.test(id)||id===me.id)return;
+  if(m.t==="hi"){
+    if(!room.who(id)&&room.players.length>=6)return tell(id,{t:"no",why:"החדר מלא, יש כבר שישה שחקנים."});
+    conns.set(id,Date.now());room.join(id,m);
+  }else if(m.t==="bye"){conns.delete(id);room.leave(id)}
+  else if(!room.who(id))tell(id,{t:"hi?"});
+  else{
+    if(!conns.has(id)||!room.who(id).on){conns.set(id,Date.now());room.who(id).on=true;room.change()}
+    conns.set(id,Date.now());
+    if(m.t==="ping")tell(id,{t:"pong"});else room.msg(id,m,false);
+  }
 }
 function push(){
-  if(!room)return;
-  const v=room.view();
-  for(const[id,{c}]of conns){const p=room.who(id);if(p&&c.open)try{c.send({t:"s",v,k:p.k})}catch{}}
+  if(!room||!bus)return;
+  const v=room.view();order=Math.max(order+1,Date.now());
+  for(const id of conns.keys()){const p=room.who(id);if(p)tell(id,{t:"s",v,k:p.k,o:order})}
   keep("host",{code,room:room.save(),at:Date.now()});
   take(v,room.who(me.id)?.k);
 }
 setInterval(()=>{
   if(!room)return;room.tick();
-  for(const[id,x]of conns)if(Date.now()-x.at>7000){conns.delete(id);x.c.close();room.drop(id)}
+  for(const[id,at]of conns)if(Date.now()-at>9000){conns.delete(id);room.drop(id)}
 },100);
 
 // ---------- אורח ----------
-function enterRoom(c){host=false;gone=false;code=c;keep("guest",{code:c,at:Date.now()});dial()}
-function dial(){
-  clearTimeout(retry);if(gone||host||!code)return;
+function enterRoom(c){
+  host=false;gone=false;code=c;order=0;tries=0;heard=Date.now();keep("guest",{code:c,at:Date.now()});
   if(!V)app.innerHTML=wait("מתחברים לחדר "+code);
-  const again=ms=>{clearTimeout(retry);retry=setTimeout(dial,ms)};
-  if(!peer||peer.destroyed||peer.disconnected){
-    peer?.destroy();const p=peer=new Peer(PEER);
-    p.on("open",()=>{if(p===peer)hook()});
-    p.on("error",e=>{
-      if(p!==peer||host||gone)return;
-      if(e.type==="peer-unavailable"){if(!V){err=`לא מצאתי חדר ${code}. כדאי לבדוק את המספר עם מי שפתח.`;return reset()}say("המארח לא מחובר כרגע. מנסים שוב…");again(2000)}
-      else if(e.type==="browser-incompatible"){err="הדפדפן הזה לא תומך בחיבור בין טלפונים. כדאי לפתוח בספארי או בכרום.";reset()}
-      else{say("מתחברים מחדש…");p.destroy();again(2000)}
-    });
-    again(12000);
-  }else hook();
-  function hook(){
-    conn?.close();const c=conn=peer.connect(PRE+code,{reliable:true});heard=Date.now();again(9000);
-    c.on("open",()=>{if(c!==conn)return;clearTimeout(retry);heard=Date.now();c.send({t:"hi",ver:VER,id:me.id,n:me.n,gi:me.gi})});
-    c.on("data",m=>{
-      if(c!==conn||!m)return;heard=Date.now();
-      if(m.t==="s"){say("");clearTimeout(retry);take(m.v,m.k)}
-      else if(m.t==="no"){err=str(m.why,120);reset()}
-      else if(m.t==="over"){err="החדר נסגר.";reset()}
-    });
-    c.on("close",()=>{if(c===conn&&!gone){say("מתחברים מחדש…");again(800)}});
-  }
+  bus=new Bus(BASE(code),["g/"+me.id],fromHost,up=>{if(up)hello();else say("מתחברים מחדש…")});
+}
+const hello=()=>bus?.send("h",{t:"hi",id:me.id,n:me.n,gi:me.gi});
+function fromHost(m){
+  if(!m||gone||host)return;heard=Date.now();tries=0;
+  if(m.t==="s"){if(m.o<=order)return;order=m.o;say("");take(m.v,m.k)}
+  else if(m.t==="hi?")hello();
+  else if(m.t==="pong")say("");
+  else if(m.t==="no"){err=str(m.why,120);reset()}
+  else if(m.t==="over"){err="החדר נסגר.";reset()}
 }
 setInterval(()=>{
-  if(host||!conn||gone)return;
-  if(conn.open)try{conn.send({t:"ping"})}catch{}
-  if(V&&Date.now()-heard>6000){heard=Date.now();say("מתחברים מחדש…");const c=conn;conn=null;c.close();dial()}
+  if(host||!bus||gone)return;
+  if(!V){
+    if(bus.up){if(++tries>4){err=`לא מצאתי חדר ${code}. כדאי לבדוק את המספר, ושהמארח נמצא על מסך המשחק.`;return reset()}hello()}
+    else if(Date.now()-heard>20000){err="אין חיבור לשירות המשחק. כדאי לבדוק את האינטרנט ולנסות שוב.";reset()}
+    return;
+  }
+  if(Date.now()-heard>7000){say("המארח לא עונה. מנסים שוב…");hello();if(Date.now()-heard>14000&&++tries%4===0)bus.wake()}
+  else bus.send("h",{t:"ping",id:me.id});
 },1500);
-document.addEventListener("visibilitychange",()=>{
-  if(document.hidden)return;awake();
-  if(host&&peer?.disconnected&&!peer.destroyed)try{peer.reconnect()}catch{}
-  if(!host&&code&&!gone&&conn&&!conn.open)dial();
-});
-const send=m=>{if(host)room.msg(me.id,m,true);else if(conn?.open)conn.send(m)};
+document.addEventListener("visibilitychange",()=>{if(document.hidden)return;awake();bus?.wake();if(!host&&V)setTimeout(hello,300)});
+const send=m=>{if(host)room.msg(me.id,m,true);else bus?.send("h",{...m,id:me.id})};
 function reset(){
-  clearTimeout(retry);gone=true;if(host)keep("host",null);keep("guest",null);
-  const p=peer;peer=conn=null;setTimeout(()=>p?.destroy(),300);
+  gone=true;if(host)keep("host",null);keep("guest",null);
+  const b=bus;bus=null;setTimeout(()=>b?.close(),400);
   conns.clear();room=null;V=null;code=null;host=false;myk=-1;key="";say("");cancelAnimationFrame(raf);draw();
 }
 let lockS=null;
@@ -178,17 +143,29 @@ function lanes(list){
   return`<div class="lanes" style="--lh:${lh}px;--sh:${lh-32}px">${list.map((a,i)=>{const p=P(a.k);return`<div class="lane" data-i="${i}">${[50,100,150,200,250].map(m=>`<u data-m="${m}"></u>`).join("")}<div class="who"><b>${esc(p.n)}</b>${a.text?`<q>${esc(a.name||a.text)}</q>`:"<span>בלי תשובה</span>"}<em>${a.pts} מ׳</em></div><img class="me" src="${sprite(STAND,GIS[p.gi],a.tier==null?"#fff":BELTS[a.tier][2])}" alt=""><img class="foe" src="${foeSprite()}" alt="">${a.tier==null?"":`<span class="belt" style="background:${BELTS[a.tier][2]};color:${BELTS[a.tier][3]}">${BELTS[a.tier][0]}${a.twin?", חצי":""}</span>`}</div>`}).join("")}</div>`;
 }
 const best=list=>{const m=Math.max(0,...list.map(a=>a.pts));return m?{m,w:list.filter(a=>a.pts===m)}:null};
+const place=(l,t)=>1+l.filter(x=>x>t).length;
 function board(d){
-  const r=[...V.players].sort((a,b)=>b.t-a.t),top=Math.max(1,r[0]?.t||0);
-  return`<div class="board">${r.map(p=>{const x=d?.find(a=>a.k===p.k);return`<div>${face(p,28)}<span>${esc(p.n)}</span><small>${x?"+"+x.pts:""}</small><span>${p.t} מ׳</span><span class="fill" style="width:${Math.max(2,p.t/top*100)}%;background:${GIS[p.gi]}"></span></div>`}).join("")}</div>`;
+  const r=[...V.players].sort((a,b)=>b.t-a.t),top=Math.max(1,r[0]?.t||0),now=r.map(p=>p.t),got=p=>d?.find(a=>a.k===p.k)?.pts||0,old=r.map(p=>p.t-got(p));
+  return`<div class="board">${r.map(p=>{const n=place(now,p.t),w=place(old,p.t-got(p)),mv=d&&V.r>0?w-n:0;return`<div><b class="pl p${n}">${n}</b>${face(p,28)}<span>${esc(p.n)}${mv>0?` <i class="up">עלה ${mv===1?"מקום":mv+" מקומות"}</i>`:mv<0?` <i class="dn">ירד ${mv===-1?"מקום":-mv+" מקומות"}</i>`:""}</span><small>${d?"+"+got(p):""}</small><span>${p.t} מ׳</span><span class="fill" style="width:${Math.max(2,p.t/top*100)}%;background:${GIS[p.gi]}"></span></div>`}).join("")}</div>`;
+}
+function awards(){
+  const all=V.hist.flatMap(h=>h.list),ks=V.players.map(p=>p.k),out=[];if(ks.length<2)return"";
+  const top=(f,min)=>{const v=ks.map(k=>[k,f(all.filter(a=>a.k===k),k)]),m=Math.max(...v.map(x=>x[1]));return m>=min?{m,w:v.filter(x=>x[1]===m).map(x=>x[0])}:null};
+  const add=(t,x,note)=>{if(x&&x.w.length<=2&&x.w.length<ks.length)out.push([t,x.w,note(x.m)])};
+  const far=[...all].sort((a,b)=>b.m-a.m)[0];if(far?.m)out.push(["הזריקה הארוכה",[far.k],`${far.name||far.text}, ${far.m} מ׳`]);
+  add("הכי הרבה סיבובים",top((_,k)=>V.hist.filter(h=>best(h.list)?.w.some(a=>a.k===k)).length,1),m=>m===1?"ניצחון אחד":m+" ניצחונות");
+  add("חגורות שחורות",top(l=>l.filter(a=>a.tier===5).length,1),m=>m===1?"אחת":String(m));
+  add("ראש של כולם",top(l=>l.filter(a=>a.twin).length,1),m=>m===1?"תשובה אחת זהה לאחרים":m+" תשובות זהות לאחרים");
+  add("עף הכי הרבה",top(l=>l.filter(a=>!a.m).length,1),m=>m===1?"פעם אחת על המזרן":m+" פעמים על המזרן");
+  return`<div class="aw">${out.map(([t,w,n])=>`<div>${face(P(w[0]),42)}<span><small>${t}</small><b>${w.map(k=>esc(P(k).n)).join(" ו")}</b><small>${esc(n)}</small></span></div>`).join("")}</div>`;
 }
 S.show=()=>{
   const b=best(V.list),said=V.list.map(a=>a.name),rare=bank[V.q].list.filter(e=>e.tier===5&&!said.includes(e.name)),o=[0,1,2,3].map(i=>rare[(V.q*7+V.r*3+i*5)%rare.length]?.name).filter((x,i,l)=>x&&l.indexOf(x)===i);
   return roundT()+`<h2 style="font-size:36px;margin:2px 0 6px">${esc(bank[V.q].title)}</h2>${lanes(V.list)}<div id="after" style="visibility:hidden">${V.list.length>1?`<p class="rwin">${b?`${face(P(b.w[0].k),42,THROW)}<span>הסיבוב של <b>${b.w.map(a=>esc(P(a.k).n)).join(" ו")}</b>, ${b.m} מ׳</span>`:"<span>הפעם אף אחד לא זרק.</span>"}</p>`:""}${board(V.list)}<p class="more"><b>היו שווים חגורה שחורה:</b> ${o.map(esc).join(", ")}</p></div><div class="foot" id="cont" style="visibility:hidden"><button type="button" class="go" data-a="next">${V.r===V.rounds-1?"לתוצאה הסופית":"לסיבוב הבא"}</button><p class="hint"><span id="rd"></span> ממשיכים לבד בעוד <span class="secs" style="font:inherit;font-weight:700"></span> שניות.</p></div>`;
 };
 S.end=()=>{
-  const r=[...V.players].sort((a,b)=>b.t-a.t),w=r.filter(p=>p.t===r[0].t),all=V.hist.flatMap(h=>h.list).filter(a=>a.m).sort((a,b)=>b.m-a.m)[0];
-  return head("סוף הקרב")+`<div class="win"><p>${w.length>1?"תיקו בצמרת":"איפון! הניצחון של"}</p><h2>${w.map(p=>esc(p.n)).join(" ו")}</h2><div class="row" style="justify-content:center">${w.map(p=>face(p,w.length>2?84:126,THROW)).join("")}</div>${all?`<p>הזריקה של הקרב: <b>${esc(all.name||all.text)}</b>, ${esc(P(all.k).n)}, ${all.m} מ׳</p>`:""}</div>${board()}<div class="more"><b>מי לקח כל סיבוב</b>${V.hist.map(h=>{const b=best(h.list);return`<div><span>${esc(bank[h.q].title)}</span><b>${b?b.w.map(a=>esc(P(a.k).n)).join(" ו"):"אף אחד"}</b></div>`}).join("")}</div><div class="foot">${host?`<button type="button" class="go" data-a="start">קרב חוזר</button><button type="button" class="alt" data-a="lobby">להחליף נושאים או שחקנים</button>`:`<p><b>המארח יכול לפתוח קרב חוזר.</b></p>`}</div>`;
+  const r=[...V.players].sort((a,b)=>b.t-a.t),w=r.filter(p=>p.t===r[0].t);
+  return head("סוף הקרב")+`<div class="win"><p>${w.length>1?"תיקו בצמרת":"איפון! הניצחון של"}</p><h2>${w.map(p=>esc(p.n)).join(" ו")}</h2><div class="row" style="justify-content:center">${w.map(p=>face(p,w.length>2?84:126,THROW)).join("")}</div></div>${board()}${awards()}<h3 style="margin:18px 0 0">סיבוב אחרי סיבוב</h3>${V.hist.map(h=>{const b=best(h.list);return`<div class="more"><b>${esc(bank[h.q].title)}</b>${[...h.list].sort((a,c)=>c.pts-a.pts).map(a=>`<div class="${b?.w.includes(a)?"top1":""}"><span>${esc(P(a.k).n)}: ${a.text?esc(a.name||a.text):"בלי תשובה"}</span><b>${a.pts} מ׳</b></div>`).join("")}</div>`}).join("")}<div class="foot">${host?`<button type="button" class="go" data-a="start">קרב חוזר</button><button type="button" class="alt" data-a="lobby">להחליף נושאים או שחקנים</button>`:`<p><b>המארח יכול לפתוח קרב חוזר.</b></p>`}</div>`;
 };
 
 // ---------- ציור ----------
@@ -247,11 +224,11 @@ const A={
   open(){if(tidy())openRoom()},
   resume(){if(tidy())openRoom(load("host"))},
   link(){if(tidy())enterRoom(linked)},
-  cancel(){if(!host&&conn?.open)conn.send({t:"bye"});linked="";reset()},
+  cancel(){if(!host)send({t:"bye"});linked="";reset()},
   share(b){const url=link();if(navigator.share)navigator.share({title:"איפון",text:"בואו להילחם, החדר פתוח:",url}).catch(()=>{});else navigator.clipboard?.writeText(url).then(()=>b.textContent="הועתק",()=>b.textContent=code)},
   theme(b){send({t:"theme",v:+b.dataset.v})},
   opt(b){send({t:"opt",[b.dataset.k]:+b.dataset.v})},
-  kick(b){const id=room.remove(+b.dataset.v),c=conns.get(id)?.c;conns.delete(id);if(c){c.send({t:"no",why:"המארח הוציא אותך מהחדר."});setTimeout(()=>c.close(),300)}},
+  kick(b){const id=room.remove(+b.dataset.v);conns.delete(id);tell(id,{t:"no",why:"המארח הוציא אותך מהחדר."})},
   start(){send({t:"start"})},
   lobby(){send({t:"lobby"})},
   appeal(){answer(my.bad||$("#answer").value)},
@@ -278,7 +255,7 @@ app.addEventListener("submit",e=>{
 document.getElementById("stay").onclick=()=>{dlg.hidden=true};
 document.getElementById("quit").onclick=()=>{
   dlg.hidden=true;linked="";
-  if(host)for(const{c}of conns.values())c.send({t:"over"});else if(conn?.open)conn.send({t:"bye"});
+  if(host)for(const id of conns.keys())tell(id,{t:"over"});else send({t:"bye"});
   setTimeout(reset,120);
 };
 let linked=(new URLSearchParams(location.search).get("r")||"").replace(/\D/g,"").slice(0,5);if(linked.length!==5)linked="";

@@ -1,13 +1,13 @@
 "use strict";
 // החדר: רץ רק בטלפון המארח ומחזיק את האמת. אין כאן רשת ואין מסך, רק הודעות פנימה ומצב החוצה.
 const STEP={count:3000,vote:15000,show:14000,showMin:3200};
-const SECS=[10,15,20],ROUNDS=[3,5,7];
+const SECS=[15,30,60],ROUNDS=[3,5,7];
 const str=(v,n)=>typeof v==="string"?v.slice(0,n):"";
 class Room{
   constructor(change,saved){
     this.change=change;
-    Object.assign(this,{phase:"lobby",r:-1,opts:{rounds:5,secs:15},players:[],ans:{},votes:{},ready:{},hist:[],qs:[],used:[],ends:0,began:0,seq:0},saved||{});
-    this.players.forEach(p=>p.on=false);
+    Object.assign(this,{phase:"lobby",r:-1,opts:{rounds:5,secs:30},players:[],ans:{},votes:{},ready:{},hist:[],qs:[],used:[],ends:0,began:0,seq:0},saved||{});
+    this.players.forEach(p=>p.on=false);if(!SECS.includes(this.opts.secs))this.opts.secs=30;
   }
   save(){const{phase,r,opts,players,ans,votes,hist,qs,used,ends,began,seq}=this;return{phase,r,opts,players,ans,votes,hist,qs,used,ends,began,seq}}
   who(id){return this.players.find(p=>p.id===id)}
